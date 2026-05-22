@@ -86,6 +86,58 @@ The point isn't to run a job — it's to **wake the agent up later with a
 prompt** so it can act in a future turn. AI agents don't have voice
 outside of an active session; cron gives them a way back in.
 
+### 🔁 `canivete routine`
+
+Schedule a *trivial* prompt (`canivete routine init weekly-review`) and
+let a state machine defined in the agent's own workspace drive the rest.
+Routines live as markdown files under
+`$WORKSPACE/.canivete/routines/<name>.md` (override
+`CANIVETE_ROUTINES_DIR`). The agent advances via `routine next`,
+performs real work between steps, and calls `routine end` — which runs
+the routine's declared shell checks before closing the run.
+
+A step can call another routine as a sub-loop, so larger procedures
+compose from smaller ones; multiple runs can be active in parallel.
+
+```bash
+canivete routine list                   # specs on disk
+canivete routine show weekly-review     # preview a spec
+canivete routine init weekly-review     # start; prints run id + step 1
+canivete routine next --run r_xxxxxxxx  # advance
+canivete routine end  --run r_xxxxxxxx  # checks → close
+canivete routine list --active          # see all active runs
+```
+
+Spec format (YAML frontmatter + `## Step N:` headings; an optional
+fenced `routine` block turns the step into a sub-routine loop):
+
+```markdown
+---
+name: weekly-review
+description: Triage queue then rate posts.
+checks:
+  - shell: "test -f .summary.md"
+    message: "Need .summary.md before ending."
+---
+
+## Step 1: Triage
+Skim `inbox/`, archive stale items.
+
+## Step 2: Rate batch
+​```routine
+call: rate-blogpost
+while: "test $(wc -l < .progress) -lt 5"
+​```
+Run the sub-routine until 5 posts are rated.
+
+## Step 3: Summarize
+Write `.summary.md`, then `routine end`.
+```
+
+The win over a fixed scheduled prompt: the routine definition lives in
+the workspace, so the agent can keep it up-to-date itself — the
+scheduled prompt stays a stable one-liner forever.
+
 ## 🤖 `canivete bot daemon`
 
 The `canivete bot daemon` is a Telegram bot designed to wrap CLI agent backends, replacing custom `bot.py` harnesses. It provides a robust event loop, fail-fast mechanics for quotas/errors, and timeout handling.

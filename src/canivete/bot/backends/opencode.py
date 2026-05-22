@@ -11,6 +11,7 @@ The backend doesn't inject credentials.
 Status: stream-json is a feature request for opencode. For now we use the
 text event fallback.
 """
+
 import asyncio
 import os
 import subprocess
@@ -55,12 +56,15 @@ class OpenCodeBackend:
         if attachments:
             attachments_text = "\n\nAttachments:\n" + "\n".join(
                 f"- {a.name}: <{a.read_text(encoding='utf-8')[:500]}...>"
-                if a.exists() else f"- {a.name} (not found)"
+                if a.exists()
+                else f"- {a.name} (not found)"
                 for a in attachments
             )
 
         cmd = [
-            "opencode", "run", prompt + attachments_text,
+            "opencode",
+            "run",
+            prompt + attachments_text,
         ]
 
         self.proc = subprocess.Popen(

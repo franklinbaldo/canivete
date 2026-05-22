@@ -18,6 +18,7 @@ tool_result, thought, error, stats, done) and falls back to ignoring
 unknown event shapes. Validate against real output and tighten when
 we have a sample.
 """
+
 import asyncio
 import json
 import os
@@ -65,11 +66,14 @@ class KiloBackend:
             (workspace / "AGENTS.md").write_text(system_prompt, encoding="utf-8")
 
         cmd = [
-            "kilo", "run",
+            "kilo",
+            "run",
             "--auto",
             "--dangerously-skip-permissions",
-            "--format", "json",
-            "--dir", str(workspace),
+            "--format",
+            "json",
+            "--dir",
+            str(workspace),
         ]
         model = os.environ.get("KILO_MODEL")
         if model:
@@ -95,7 +99,7 @@ class KiloBackend:
 
         return SpawnResult(events=self._stream())
 
-    async def _stream(self) -> AsyncIterator[BackendEvent]:  # noqa: PLR0915
+    async def _stream(self) -> AsyncIterator[BackendEvent]:
         if not self.proc or not self.proc.stdout:
             return
 

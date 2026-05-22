@@ -124,12 +124,11 @@ def check_due_jobs() -> list[dict]:
     """Return a list of jobs that are due and haven't been fired/removed yet."""
     state = replay()
     now = _now_iso()
-    due = []
-    for jid, job in state.items():
-        if not job["fired"] and not job["removed"]:
-            if job["at"] <= now:
-                due.append(job)
-    return due
+    return [
+        job
+        for job in state.values()
+        if not job["fired"] and not job["removed"] and job["at"] <= now
+    ]
 
 
 def mark_job_fired(job_id: str) -> None:
@@ -150,7 +149,7 @@ def cron_add(
     if (at and in_) or not (at or in_):
         err_console.print("[red]Use --at OR --in (exactly one).[/]")
         raise typer.Exit(2)
-    state = replay()
+    when = _parse_at(at) if at else _parse_in(in_)
     jid = "j_" + uuid.uuid4().hex[:8]
     append_event(
         {

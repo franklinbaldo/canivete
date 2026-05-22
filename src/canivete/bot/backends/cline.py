@@ -8,6 +8,7 @@ System prompt is delivered by writing it to .clinerules in the workspace.
 Auth: caller must set ANTHROPIC_API_KEY (or another provider key) in the env.
 The backend doesn't inject credentials.
 """
+
 import asyncio
 import os
 import subprocess
@@ -54,13 +55,15 @@ class ClineBackend:
         if attachments:
             attachments_text = "\n\nAttachments:\n" + "\n".join(
                 f"- {a.name}: <{a.read_text(encoding='utf-8')[:500]}...>"
-                if a.exists() else f"- {a.name} (not found)"
+                if a.exists()
+                else f"- {a.name} (not found)"
                 for a in attachments
             )
 
         cmd = [
             "cline",
-            "-y", prompt + attachments_text,
+            "-y",
+            prompt + attachments_text,
         ]
 
         self.proc = subprocess.Popen(

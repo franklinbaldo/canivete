@@ -450,7 +450,9 @@ def spawn_cursor_simple(test_context, tmp_path, monkeypatch):
         test_context["cursor_simple_args"] = mock_popen.call_args[0][0]
 
 
-@then('the cursor command includes "cursor-agent", "-p", "Hello", "--output-format", "stream-json", "--force"')
+@then(
+    'the cursor command includes "cursor-agent", "-p", "Hello", "--output-format", "stream-json", "--force"'
+)
 def check_cursor_command_args(test_context):
     args = test_context["cursor_simple_args"]
     assert "cursor-agent" in args

@@ -8,6 +8,7 @@ System prompt is delivered by writing it to CURSOR.md in the workspace.
 Auth: caller must set OPENAI_API_KEY / ANTHROPIC_API_KEY (or another provider key
 matching the chosen --model) in the env. The backend doesn't inject credentials.
 """
+
 import asyncio
 import json
 import os
@@ -56,8 +57,10 @@ class CursorBackend:
 
         cmd = [
             "cursor-agent",
-            "-p", prompt,
-            "--output-format", "stream-json",
+            "-p",
+            prompt,
+            "--output-format",
+            "stream-json",
             "--force",
         ]
         model = os.environ.get("CURSOR_MODEL")
@@ -82,7 +85,7 @@ class CursorBackend:
 
         return SpawnResult(events=self._stream())
 
-    async def _stream(self) -> AsyncIterator[BackendEvent]:  # noqa: PLR0915
+    async def _stream(self) -> AsyncIterator[BackendEvent]:
         if not self.proc or not self.proc.stdout:
             return
 
