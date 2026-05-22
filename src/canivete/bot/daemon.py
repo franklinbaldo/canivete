@@ -7,7 +7,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any
 
 from rich.console import Console
 
@@ -84,10 +83,11 @@ def send_message(chat_id: int | str, text: str, reply_to: int | None = None) -> 
     if len(text) > 4000:
         last_id = None
         for i in range(0, len(text), 4000):
-            chunk = text[i:i+4000]
+            chunk = text[i : i + 4000]
             last_id = _send_message_single(chat_id, chunk, reply_to)
         return last_id
     return _send_message_single(chat_id, text, reply_to)
+
 
 def _send_message_single(chat_id: int | str, text: str, reply_to: int | None = None) -> int | None:
     url = _api_url("sendMessage")
@@ -119,12 +119,14 @@ def set_message_reaction(chat_id: int | str, message_id: int, emoji: str | None)
 # Fix Memory Leak: Use OrderedDict with limit
 _last_edit_text: collections.OrderedDict[tuple[int | str, int], str] = collections.OrderedDict()
 
+
 def _cache_last_edit(key: tuple[int | str, int], text: str):
     if key in _last_edit_text:
         _last_edit_text.move_to_end(key)
     _last_edit_text[key] = text
     if len(_last_edit_text) > config.MAX_EDIT_CACHE:
         _last_edit_text.popitem(last=False)
+
 
 def edit_message(chat_id: int | str, message_id: int, text: str) -> None:
     if not text:
@@ -134,9 +136,14 @@ def edit_message(chat_id: int | str, message_id: int, text: str) -> None:
     key = (chat_id, message_id)
     if _last_edit_text.get(key) == text:
         return
-    
+
     url = _api_url("editMessageText")
-    payload = {"chat_id": chat_id, "message_id": message_id, "text": text, "parse_mode": "MarkdownV2"}
+    payload = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "parse_mode": "MarkdownV2",
+    }
 
     res = _post_json(url, payload)
     if res and res.get("ok"):
@@ -164,7 +171,7 @@ class ChatWorker:
         self.fatal_error_matched: tuple[str, str] | None = None
         self.start_time: float = 0
         self.last_activity: float = 0
-        
+
         self.watchdog_task: asyncio.Task | None = None
         self.stderr_task: asyncio.Task | None = None
 
@@ -173,16 +180,19 @@ class ChatWorker:
             if self.backend:
                 self.backend.kill()
             self.queue.clear()
-            asyncio.create_task(asyncio.to_thread(send_message, self.chat_id, "⛔ *Cancelled.* Fila limpa."))
+            asyncio.create_task(
+                asyncio.to_thread(send_message, self.chat_id, "⛔ *Cancelled.* Fila limpa.")
+            )
             return
-        
+
         if text in ("/new", "/reset"):
             old_id = self.session_id
             self.session_id = None
             self.is_new_session = True
             msg = (
                 f"✨ Próxima mensagem abre sessão nova.\nAnterior preservada: `{old_id}`."
-                if old_id else "✨ Próxima mensagem abre primeira sessão deste chat."
+                if old_id
+                else "✨ Próxima mensagem abre primeira sessão deste chat."
             )
             asyncio.create_task(asyncio.to_thread(send_message, self.chat_id, msg))
             return
@@ -196,7 +206,7 @@ class ChatWorker:
         chat_id = msg.get("chat", {}).get("id")
         message_id = msg.get("message_id")
         first_name = msg.get("from", {}).get("first_name", "User")
-        
+
         text = msg.get("text")
         photo = msg.get("photo")
         voice = msg.get("voice")
@@ -207,22 +217,22 @@ class ChatWorker:
         if text:
             pseudo = handle_dynamic_command(text, first_name)
             prompt = pseudo or text
-        
+
         attachment_info = []
-        
+
         try:
             if photo:
                 # Take highest res
                 file_id = photo[-1]["file_id"]
                 path = await asyncio.to_thread(media.download_telegram_file, file_id)
                 attachment_info.append(f"[Photo: {path.name}]")
-            
+
             if voice or audio:
                 file_id = (voice or audio)["file_id"]
                 path = await asyncio.to_thread(media.download_telegram_file, file_id)
                 transcript = await asyncio.to_thread(media.transcribe_audio, path)
                 attachment_info.append(f"[Audio: {path.name} | Transcript: {transcript}]")
-            
+
             if document:
                 file_id = document["file_id"]
                 path = await asyncio.to_thread(media.download_telegram_file, file_id)
@@ -292,12 +302,14 @@ class ChatWorker:
 
     def _watch_stderr(self, stderr_pipe):
         for line in iter(stderr_pipe.readline, ""):
-            if not line: break
+            if not line:
+                break
             self.stderr_buffer.append(line)
             for pattern, kind, summary in FATAL_PATTERNS:
                 if pattern.search(line):
                     self.fatal_error_matched = (kind, summary)
-                    if self.backend: self.backend.kill()
+                    if self.backend:
+                        self.backend.kill()
                     return
 
     async def _health_check_loop(self):
@@ -309,12 +321,20 @@ class ChatWorker:
                     # Give it more time if it's still active (e.g., Jules in progress)
                     self.start_time = now
                 else:
-                    self.fatal_error_matched = ("timeout", f"Execution exceeded {config.AGENT_TIMEOUT}s.")
-                    if self.backend: self.backend.kill()
+                    self.fatal_error_matched = (
+                        "timeout",
+                        f"Execution exceeded {config.AGENT_TIMEOUT}s.",
+                    )
+                    if self.backend:
+                        self.backend.kill()
                     return
             if now - self.last_activity > config.AGENT_INACTIVITY_TIMEOUT:
-                self.fatal_error_matched = ("stuck", f"No activity for {config.AGENT_INACTIVITY_TIMEOUT}s.")
-                if self.backend: self.backend.kill()
+                self.fatal_error_matched = (
+                    "stuck",
+                    f"No activity for {config.AGENT_INACTIVITY_TIMEOUT}s.",
+                )
+                if self.backend:
+                    self.backend.kill()
                 return
             await asyncio.sleep(2)
 
@@ -322,7 +342,7 @@ class ChatWorker:
         msg_id = None
         if config.BOT_MODE == "streaming":
             msg_id = await asyncio.to_thread(send_message, self.chat_id, "⏳ *Starting...*")
-        
+
         full_text = ""
         last_edit_time = 0.0
         last_sent_text = ""
@@ -332,7 +352,7 @@ class ChatWorker:
                 self.last_activity = time.time()
                 if event.kind == "done" and event.session_id:
                     self.session_id = event.session_id
-                
+
                 rendered = render_event(event)
                 if not rendered:
                     continue
@@ -340,28 +360,35 @@ class ChatWorker:
                 if config.BOT_MODE == "events":
                     # Send each event as a fresh message
                     await asyncio.to_thread(send_message, self.chat_id, rendered)
-                
+
                 elif config.BOT_MODE == "streaming":
                     full_text += rendered + "\n"
                     now = time.time()
                     # Progressive edits for text events, but tool/thought/stats force edit
                     is_structural = event.kind in ("tool_call", "tool_result", "thought", "stats")
-                    if (is_structural or (now - last_edit_time > 1.2)) and msg_id and full_text != last_sent_text:
+                    if (
+                        (is_structural or (now - last_edit_time > 1.2))
+                        and msg_id
+                        and full_text != last_sent_text
+                    ):
                         await asyncio.to_thread(edit_message, self.chat_id, msg_id, full_text)
                         last_sent_text = full_text
                         last_edit_time = now
-                
-                else: # burst (default/fallback)
+
+                else:  # burst (default/fallback)
                     full_text += rendered + "\n"
-                    
+
         except Exception as e:
             err_console.print(f"[red]Error consuming events:[/] {e}")
         finally:
             self.is_running = False
-            if self.watchdog_task: self.watchdog_task.cancel()
-            if self.stderr_task: self.stderr_task.cancel()
-            
-            if spawn_res.session_id: self.session_id = spawn_res.session_id
+            if self.watchdog_task:
+                self.watchdog_task.cancel()
+            if self.stderr_task:
+                self.stderr_task.cancel()
+
+            if spawn_res.session_id:
+                self.session_id = spawn_res.session_id
             self.is_new_session = False
 
             if config.BOT_MODE == "streaming":
@@ -376,19 +403,22 @@ class ChatWorker:
 
             if origin_message_id:
                 emoji = "⚠️" if self.fatal_error_matched else "✅"
-                await asyncio.to_thread(set_message_reaction, self.chat_id, origin_message_id, emoji)
+                await asyncio.to_thread(
+                    set_message_reaction, self.chat_id, origin_message_id, emoji
+                )
 
             self._handle_fatal_exit()
             self.process_queue()
 
     def _handle_fatal_exit(self):
-        if not self.fatal_error_matched: return
+        if not self.fatal_error_matched:
+            return
         kind, summary = self.fatal_error_matched
         suggestion = SUGGESTIONS.get(kind, "Tente novamente ou use /reset.")
         exit_code = "?"
         if hasattr(self.backend, "proc") and self.backend.proc.poll() is not None:
             exit_code = self.backend.proc.poll()
-        
+
         duration = int(time.time() - self.start_time)
         stderr_str = "".join(list(self.stderr_buffer)[-10:])[-800:]
         msg = f"⚠️ *{summary}*\n\nexit: {exit_code} | {duration}s\n\n── stderr ──\n```\n{stderr_str}\n```\n\n{suggestion}"
@@ -409,8 +439,10 @@ class Daemon:
         try:
             while True:
                 pid, _ = os.waitpid(-1, os.WNOHANG)
-                if pid == 0: break
-        except ChildProcessError: pass
+                if pid == 0:
+                    break
+        except ChildProcessError:
+            pass
 
     async def _poll_cron(self):
         """Background task to poll for due cron jobs."""
@@ -432,10 +464,10 @@ class Daemon:
         offset = 0
         console.print(f"[green]Daemon started[/] with backend: [bold]{self.backend_name}[/]")
         console.print(f"[dim]Mode: {config.BOT_MODE}[/]")
-        
+
         # Start cron poller
         asyncio.create_task(self._poll_cron())
-        
+
         while True:
             await asyncio.to_thread(self._reap_zombies)
             updates = await asyncio.to_thread(_get_updates, offset)
@@ -452,10 +484,15 @@ class Daemon:
                     if chat_id:
                         pseudo = await asyncio.to_thread(handle_callback_query, cb)
                         if pseudo:
-                            self.get_worker(chat_id).handle_text(pseudo, origin_message_id=cb.get("message", {}).get("message_id"))
+                            self.get_worker(chat_id).handle_text(
+                                pseudo, origin_message_id=cb.get("message", {}).get("message_id")
+                            )
             await asyncio.sleep(0.5)
+
 
 def run_daemon(backend_name: str):
     daemon = Daemon(backend_name)
-    try: asyncio.run(daemon.run())
-    except KeyboardInterrupt: console.print("[yellow]Stopped.[/]")
+    try:
+        asyncio.run(daemon.run())
+    except KeyboardInterrupt:
+        console.print("[yellow]Stopped.[/]")

@@ -122,6 +122,10 @@ ignore = [
     # daemon.
     "BLE001",               # blind exception — daemon supervisors catch all
     "S110",                 # try/except/pass — same supervisor reason
+    "PERF203",              # try/except in loop — per-iteration recovery
+    "PLR0915",              # too many statements — long _stream state machine
+    "F841",                 # unused locals (event-shape destructuring)
+    "SIM102",               # nested if — readability in event dispatch
     "SIM105",               # contextlib.suppress vs try/except/pass — equivalent here
     "C901", "PLR0911", "PLR0912",  # complexity in event _stream / render dispatcher
     "ARG002",               # unused method args — Backend protocol uniformity

@@ -39,7 +39,9 @@ class JulesBackend:
 
         return SpawnResult(events=self._stream(prompt, is_new_session, system_prompt))
 
-    async def _stream(self, prompt: str, is_new_session: bool, system_prompt: str | None) -> AsyncIterator[BackendEvent]:  # noqa: PLR0915
+    async def _stream(
+        self, prompt: str, is_new_session: bool, system_prompt: str | None
+    ) -> AsyncIterator[BackendEvent]:
         loop = asyncio.get_running_loop()
 
         try:
@@ -67,7 +69,9 @@ class JulesBackend:
                         None, lambda: client.send_message(self._session_id, prompt)
                     )
 
-                yield TextEvent(text=f"🔗 **Jules Session:** https://jules.google.com/session/{self._session_id}")
+                yield TextEvent(
+                    text=f"🔗 **Jules Session:** https://jules.google.com/session/{self._session_id}"
+                )
 
                 last_state = None
                 seen_activities: set[str] = set()
@@ -92,7 +96,8 @@ class JulesBackend:
                     elif state in ("IN_PROGRESS", "RUNNING") and (now - last_heartbeat) > 30:
                         # Yield keepalive to prevent Canivete from timing out due to inactivity
                         yield ThoughtEvent(
-                            subject="Keepalive", description=f"Jules is still working... (state: {state})"
+                            subject="Keepalive",
+                            description=f"Jules is still working... (state: {state})",
                         )
                         last_heartbeat = now
 

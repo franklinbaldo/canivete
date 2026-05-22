@@ -62,7 +62,7 @@ class GeminiCliBackend:
 
         return SpawnResult(events=self._stream())
 
-    async def _stream(self) -> AsyncIterator[BackendEvent]:  # noqa: PLR0915
+    async def _stream(self) -> AsyncIterator[BackendEvent]:
         if not self.proc or not self.proc.stdout:
             return
 
