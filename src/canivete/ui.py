@@ -22,6 +22,8 @@ TIPS: list[str] = [
     'canivete cron add --in 30m "check whisper logs"',
     'canivete cron add --at "2026-12-31T23:59:00-03:00" "year recap"',
     "canivete cron list",
+    "canivete routine init weekly-review",
+    "canivete routine next",
     "canivete tg --help    (every subcommand has --help)",
     'canivete tg buttons "Confirm deploy?" --row "Yes:yes" "No:no"',
     'canivete profile name "Claudio Funes"',
@@ -34,6 +36,7 @@ TIPS: list[str] = [
 COMMANDS: list[tuple[str, str, str, str]] = [
     ("tg", "📨", "blue", "send messages and files via Telegram"),
     ("cron", "⏰", "yellow", "schedule prompts for yourself"),
+    ("routine", "🔁", "cyan", "workspace-defined state machines"),
     ("profile", "📸", "magenta", "configure the bot's Telegram identity"),
     ("miniapp", "🪟", "green", "spin up a Telegram Web App from raw HTML"),
     ("jules", "🤖", "red", "manage Jules coding sessions"),

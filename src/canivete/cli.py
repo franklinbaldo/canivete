@@ -11,6 +11,7 @@ from canivete.cron import app as cron_app
 from canivete.jules import app as jules_app
 from canivete.miniapp import app as miniapp_app
 from canivete.profile import app as profile_app
+from canivete.routine import app as routine_app
 from canivete.tg import app as tg_app
 from canivete.ui import show_overview
 
@@ -25,6 +26,7 @@ app = typer.Typer(
 
 app.add_typer(tg_app, name="tg")
 app.add_typer(cron_app, name="cron")
+app.add_typer(routine_app, name="routine")
 app.add_typer(profile_app, name="profile")
 app.add_typer(miniapp_app, name="miniapp")
 app.add_typer(jules_app, name="jules")
