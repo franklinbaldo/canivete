@@ -27,14 +27,31 @@ Feature: Workspace-defined routines as state machines
 
   Scenario: End refuses when checks fail
     Given a run of "demo" has been started
-    When I end the active run
+    When I advance the active run
+    And I advance the active run
+    And I end the active run
     Then the command exits with code 1
     And the output contains "check(s) failed"
 
   Scenario: End closes the run when checks pass
     Given a run of "demo" has been started
     And the file ".done" exists in the workspace
+    When I advance the active run
+    And I advance the active run
+    And I end the active run
+    Then the command exits with code 0
+    And the output contains "closed"
+
+  Scenario: End refuses before the final step without --force
+    Given a run of "demo" has been started
     When I end the active run
+    Then the command exits with code 1
+    And the output contains "Refusing to end"
+
+  Scenario: End with --force closes early
+    Given a run of "demo" has been started
+    And the file ".done" exists in the workspace
+    When I run canivete with arguments "routine end --run ACTIVE --force"
     Then the command exits with code 0
     And the output contains "closed"
 

@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import fcntl
 import json
 import os
 import re
@@ -60,6 +59,13 @@ from pathlib import Path
 import typer
 import yaml
 from rich.table import Table
+
+# `fcntl` is POSIX-only. Lazy + guarded so Windows installs don't blow up at
+# import time — every subcommand (cron, tg, …) imports this module via cli.py.
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover  (only fires on Windows)
+    _fcntl = None
 
 from canivete.ui import console, err_console
 
@@ -115,10 +121,16 @@ _EVENT_V = 1
 
 
 class RoutineSpec:
-    """Parsed routine definition. Steps are 1-indexed."""
+    """Parsed routine definition. Steps are 1-indexed.
 
-    def __init__(self, name: str, path: Path, meta: dict, steps: list[dict]) -> None:
-        self.name = name
+    `name` is the canonical identifier — always the file stem, never the
+    frontmatter `name:` field. Storing the stem (not a mutable display
+    string) in run-log events means `next`/`end`/`goto` can always find
+    the spec on disk later even if a user retitles it.
+    """
+
+    def __init__(self, path: Path, meta: dict, steps: list[dict]) -> None:
+        self.name = path.stem
         self.path = path
         self.description: str = meta.get("description", "") or ""
         self.checks: list[dict] = meta.get("checks") or []
@@ -132,7 +144,7 @@ class RoutineSpec:
         return self.steps[index - 1]
 
 
-def _parse_spec(path: Path) -> RoutineSpec:
+def _parse_spec(path: Path) -> RoutineSpec:  # noqa: C901  validation is linear, splits hurt clarity
     text = path.read_text()
     m = _FRONTMATTER_RE.match(text)
     if not m:
@@ -146,7 +158,6 @@ def _parse_spec(path: Path) -> RoutineSpec:
     checks = meta.get("checks") or []
     if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
         raise typer.BadParameter(f"{path}: 'checks' must be a list of mappings")
-    name = meta.get("name") or path.stem
 
     body = text[m.end() :]
     headings = list(_STEP_HEADING_RE.finditer(body))
@@ -155,6 +166,16 @@ def _parse_spec(path: Path) -> RoutineSpec:
 
     steps: list[dict] = []
     for i, h in enumerate(headings):
+        # Enforce contiguous 1..N numbering up-front: addressing by display
+        # number and addressing by position must agree, or `goto`/`next`
+        # diverge silently when a user edits a spec to skip numbers.
+        expected = i + 1
+        actual = int(h.group(1))
+        if actual != expected:
+            raise typer.BadParameter(
+                f"{path}: step heading {actual} out of order — expected {expected}. "
+                "Step headings must be a contiguous 1..N sequence."
+            )
         start = h.end()
         end = headings[i + 1].start() if i + 1 < len(headings) else len(body)
         chunk = body[start:end].strip("\n")
@@ -164,21 +185,29 @@ def _parse_spec(path: Path) -> RoutineSpec:
             try:
                 directive = yaml.safe_load(dm.group(1)) or {}
             except yaml.YAMLError as e:
-                raise typer.BadParameter(f"{path} step {h.group(1)}: invalid directive: {e}") from e
+                raise typer.BadParameter(f"{path} step {expected}: invalid directive: {e}") from e
             if not isinstance(directive, dict) or "call" not in directive:
                 raise typer.BadParameter(
-                    f"{path} step {h.group(1)}: routine directive must have 'call:'"
+                    f"{path} step {expected}: routine directive must have 'call:'"
+                )
+            if not isinstance(directive["call"], str):
+                raise typer.BadParameter(
+                    f"{path} step {expected}: directive 'call' must be a string"
+                )
+            if "while" in directive and not isinstance(directive["while"], str):
+                raise typer.BadParameter(
+                    f"{path} step {expected}: directive 'while' must be a string"
                 )
             chunk = (chunk[: dm.start()] + chunk[dm.end() :]).strip("\n")
         steps.append(
             {
-                "index": int(h.group(1)),
+                "index": expected,
                 "title": h.group(2),
                 "body": chunk,
                 "directive": directive,
             }
         )
-    return RoutineSpec(name=name, path=path, meta=meta, steps=steps)
+    return RoutineSpec(path=path, meta=meta, steps=steps)
 
 
 def _find_spec(name: str) -> RoutineSpec:
@@ -214,13 +243,15 @@ def _append(event: dict) -> None:
     payload = {"v": _EVENT_V, "ts": _now_iso(), **event}
     line = json.dumps(payload, ensure_ascii=False) + "\n"
     with p.open("a") as f:
-        with contextlib.suppress(OSError):
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        if _fcntl is not None:
+            with contextlib.suppress(OSError):
+                _fcntl.flock(f.fileno(), _fcntl.LOCK_EX)
         try:
             f.write(line)
         finally:
-            with contextlib.suppress(OSError):
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            if _fcntl is not None:
+                with contextlib.suppress(OSError):
+                    _fcntl.flock(f.fileno(), _fcntl.LOCK_UN)
 
 
 def _replay() -> dict[str, dict]:  # noqa: C901  small state-machine, splitting hurts clarity
@@ -259,6 +290,10 @@ def _replay() -> dict[str, dict]:  # noqa: C901  small state-machine, splitting 
         elif rid in runs and not runs[rid]["closed"]:
             if action in ("step", "goto"):
                 runs[rid]["step"] = ev["step"]
+            elif action == "loop_iter":
+                # Pure audit event — state unchanged. Parent's step
+                # cursor stays on the loop step across iterations.
+                pass
             elif action == "end":
                 runs[rid]["closed"] = True
                 runs[rid]["closed_reason"] = "end"
@@ -369,6 +404,11 @@ def _advance_or_loop_parent(parent: dict) -> None:
         rc, _, _ = _eval_shell(while_cond)
         keep_looping = rc == 0
     if keep_looping:
+        # Persist a `loop_iter` event so the JSONL has an explicit
+        # record of every loop iteration (not just the child runs). The
+        # parent's `step` doesn't change, so replaying these events is
+        # a no-op for state — they're audit metadata.
+        _append({"action": "loop_iter", "run_id": parent["run_id"], "step": parent["step"]})
         console.print(
             f"[bold yellow]Loop again[/] for parent [yellow]{parent['run_id']}[/]: "
             f"[green]canivete routine init {directive['call']} --parent {parent['run_id']}[/]"
@@ -601,10 +641,27 @@ def cmd_status(
 @app.command("end", help="Close the run after verifying its declared checks.")
 def cmd_end(
     run: str | None = typer.Option(None, "--run"),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Close even if not on the final step (skips the step-completeness guard).",
+    ),
 ) -> None:
     runs = _replay()
     state = _pick_run(run, runs)
     spec = _find_spec(state["routine"])
+    # State-machine guarantee: a run is "done" only after the final step.
+    # Without this guard `routine init demo && routine end` would close
+    # the run after step 1 if checks happen to pass (or trivially if
+    # there are no checks). --force is escape hatch for early termination
+    # when the agent legitimately decides the goal is already met.
+    if not force and state["step"] < len(spec.steps):
+        err_console.print(
+            f"[red]Refusing to end {state['run_id']} at step "
+            f"{state['step']}/{len(spec.steps)}.[/] "
+            f"Advance to the final step, or pass --force."
+        )
+        raise typer.Exit(1)
     failures: list[tuple[dict, int, str]] = []
     for c in spec.checks:
         shell = c.get("shell")
