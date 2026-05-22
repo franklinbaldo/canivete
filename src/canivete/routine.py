@@ -108,7 +108,9 @@ class RoutineSpec:
         self.path = path
         self.description: str = meta.get("description", "") or ""
         self.checks: list[dict] = meta.get("checks") or []
-        self.steps = steps  # each: {"index": int, "title": str, "body": str, "directive": dict|None}
+        self.steps = (
+            steps  # each: {"index": int, "title": str, "body": str, "directive": dict|None}
+        )
 
     def step(self, index: int) -> dict:
         if index < 1 or index > len(self.steps):
@@ -210,9 +212,7 @@ def _replay() -> dict[str, dict]:
                 "closed_reason": None,
             }
         elif rid in runs and not runs[rid]["closed"]:
-            if action == "step":
-                runs[rid]["step"] = ev["step"]
-            elif action == "goto":
+            if action in ("step", "goto"):
                 runs[rid]["step"] = ev["step"]
             elif action == "end":
                 runs[rid]["closed"] = True
@@ -257,8 +257,10 @@ def _pick_run(run: str | None, runs: dict[str, dict]) -> dict:
 
 def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
     """Print a step's body to stdout for the agent to read."""
-    console.print(f"[bold cyan]{spec.name}[/]  ([yellow]{run_id}[/])  "
-                  f"[dim]step {step['index']}/{len(spec.steps)} — {step['title']}[/]")
+    console.print(
+        f"[bold cyan]{spec.name}[/]  ([yellow]{run_id}[/])  "
+        f"[dim]step {step['index']}/{len(spec.steps)} — {step['title']}[/]"
+    )
     console.print()
     if step["directive"]:
         d = step["directive"]
@@ -273,28 +275,23 @@ def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
             console.print()
             console.print(step["body"])
         console.print()
-        console.print(
-            f"[dim]Next:[/] [green]canivete routine init {call} --parent {run_id}[/]"
-        )
+        console.print(f"[dim]Next:[/] [green]canivete routine init {call} --parent {run_id}[/]")
     else:
         if step["body"]:
             console.print(step["body"])
         if step["index"] >= len(spec.steps):
             console.print()
             console.print(
-                f"[dim]Final step. When done, run:[/] "
-                f"[green]canivete routine end --run {run_id}[/]"
+                f"[dim]Final step. When done, run:[/] [green]canivete routine end --run {run_id}[/]"
             )
         else:
             console.print()
-            console.print(
-                f"[dim]Next:[/] [green]canivete routine next --run {run_id}[/]"
-            )
+            console.print(f"[dim]Next:[/] [green]canivete routine next --run {run_id}[/]")
 
 
 def _eval_shell(cmd: str) -> tuple[int, str, str]:
-    workspace = os.environ.get("WORKSPACE") or os.getcwd()
-    proc = subprocess.run(
+    workspace = os.environ.get("WORKSPACE") or str(Path.cwd())
+    proc = subprocess.run(  # noqa: S602  user-authored routine checks; shell=True is the point
         cmd, shell=True, cwd=workspace, capture_output=True, text=True, check=False
     )
     return proc.returncode, proc.stdout, proc.stderr
@@ -350,9 +347,7 @@ def cmd_list(
         table.add_column("STEP", style="green", no_wrap=True)
         table.add_column("PARENT", style="dim")
         for r in sorted(runs.values(), key=lambda x: x["run_id"]):
-            table.add_row(
-                r["run_id"], r["routine"], str(r["step"]), r["parent_run_id"] or "-"
-            )
+            table.add_row(r["run_id"], r["routine"], str(r["step"]), r["parent_run_id"] or "-")
         console.print(table)
         return
     d = _routines_dir()
@@ -371,7 +366,7 @@ def cmd_list(
         try:
             s = _parse_spec(p)
             table.add_row(s.name, str(len(s.steps)), s.description)
-        except typer.BadParameter as e:
+        except typer.BadParameter as e:  # noqa: PERF203  per-file recovery, list stays best-effort
             table.add_row(p.stem, "?", f"[red]parse error: {e}[/]")
     console.print(table)
 
@@ -512,8 +507,7 @@ def cmd_end(
         )
         for c, rc, errout in failures:
             err_console.print(
-                f"  [red]✗[/] [magenta]{c.get('shell')}[/] "
-                f"(exit {rc}) — {c.get('message', '')}"
+                f"  [red]✗[/] [magenta]{c.get('shell')}[/] (exit {rc}) — {c.get('message', '')}"
             )
             if errout:
                 err_console.print(f"    [dim]{errout}[/]")

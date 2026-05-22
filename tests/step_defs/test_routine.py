@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from pytest_bdd import given, parsers, scenarios, then, when
+from pytest_bdd import given, parsers, scenarios, when
 
 scenarios("../features/routine.feature")
 
@@ -66,11 +66,7 @@ def _empty_ws(routine_workspace: Path) -> None:
         log.unlink()
 
 
-@given(
-    parsers.parse(
-        'a routine "{name}" exists with steps "{steps}" and check "{check}"'
-    )
-)
+@given(parsers.parse('a routine "{name}" exists with steps "{steps}" and check "{check}"'))
 def _seed_spec(routine_workspace: Path, name: str, steps: str, check: str) -> None:
     titles = [s.strip() for s in steps.split(",")]
     body_parts = []
@@ -83,8 +79,7 @@ def _seed_spec(routine_workspace: Path, name: str, steps: str, check: str) -> No
         "checks:\n"
         f'  - shell: "{check}"\n'
         f'    message: "needs {check}"\n'
-        "---\n\n"
-        + "\n".join(body_parts)
+        "---\n\n" + "\n".join(body_parts)
     )
     (routine_workspace / ".canivete" / "routines" / f"{name}.md").write_text(text)
 
@@ -117,9 +112,7 @@ def _end(routine_workspace: Path, routine_state: dict) -> subprocess.CompletedPr
 
 
 @when(parsers.parse("I goto step {step:d} in the active run"), target_fixture="result")
-def _goto(
-    routine_workspace: Path, routine_state: dict, step: int
-) -> subprocess.CompletedProcess:
+def _goto(routine_workspace: Path, routine_state: dict, step: int) -> subprocess.CompletedProcess:
     rid = routine_state["run_ids"][-1]
     return _canivete(["routine", "goto", str(step), "--run", rid], routine_workspace)
 
