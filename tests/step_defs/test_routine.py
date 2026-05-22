@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from pytest_bdd import given, parsers, scenarios, when
+from pytest_bdd import given, parsers, scenarios, then, when
 
 scenarios("../features/routine.feature")
 
@@ -122,3 +122,102 @@ def _goto(routine_workspace: Path, routine_state: dict, step: int) -> subprocess
 # cron_log fixture for env, not WORKSPACE/CANIVETE_ROUTINES_DIR. The
 # routine_workspace fixture monkeypatches the same envs at session scope,
 # so the conftest invocations inherit them via os.environ.copy().
+
+
+@given(
+    parsers.parse(
+        'a parent routine "{name}" loops sub-routine "{child}" while "{marker}" is missing'
+    )
+)
+def _seed_loop_parent(routine_workspace: Path, name: str, child: str, marker: str) -> None:
+    body = (
+        "---\n"
+        f"name: {name}\n"
+        f"description: Parent with one loop step calling {child}.\n"
+        "checks: []\n"
+        "---\n\n"
+        "## Step 1: Prep\n"
+        "Body for prep.\n\n"
+        f"## Step 2: Loop {child}\n"
+        "```routine\n"
+        f"call: {child}\n"
+        f'while: "test ! -f {marker}"\n'
+        "```\n"
+        "Loop body.\n\n"
+        "## Step 3: Wrap\n"
+        "Final step body.\n"
+    )
+    (routine_workspace / ".canivete" / "routines" / f"{name}.md").write_text(body)
+
+
+@given(parsers.parse('a child routine "{name}" exists with one trivial step'))
+def _seed_trivial_child(routine_workspace: Path, name: str) -> None:
+    body = (
+        "---\n"
+        f"name: {name}\n"
+        "description: Trivial leaf.\n"
+        "checks: []\n"
+        "---\n\n"
+        "## Step 1: Do\nDo a thing.\n"
+    )
+    (routine_workspace / ".canivete" / "routines" / f"{name}.md").write_text(body)
+
+
+@given(parsers.parse('a malformed routine "{name}" with no frontmatter exists'))
+def _seed_malformed(routine_workspace: Path, name: str) -> None:
+    (routine_workspace / ".canivete" / "routines" / f"{name}.md").write_text(
+        "## Step 1: nope\nbody\n"
+    )
+
+
+@when('I init sub-routine "inner" under the parent', target_fixture="result")
+def _init_child(routine_workspace: Path, routine_state: dict) -> subprocess.CompletedProcess:
+    parent = routine_state["run_ids"][0]
+    r = _canivete(["routine", "init", "inner", "--parent", parent], routine_workspace)
+    if r.returncode == 0:
+        routine_state["run_ids"].append(_last_run_id(r.stdout))
+    return r
+
+
+@when("I end the sub-routine", target_fixture="result")
+def _end_child(routine_workspace: Path, routine_state: dict) -> subprocess.CompletedProcess:
+    child = routine_state["run_ids"][-1]
+    return _canivete(["routine", "end", "--run", child], routine_workspace)
+
+
+@when("I abort the active run", target_fixture="result")
+def _abort(routine_workspace: Path, routine_state: dict) -> subprocess.CompletedProcess:
+    rid = routine_state["run_ids"][-1]
+    return _canivete(["routine", "abort", "--run", rid], routine_workspace)
+
+
+@when(
+    parsers.parse('I run canivete with arguments "{argstr}"'),
+    target_fixture="result",
+)
+def _run_with_args_routine(
+    routine_workspace: Path, routine_state: dict, argstr: str
+) -> subprocess.CompletedProcess:
+    # Override conftest's `_run_with_args` for routine scenarios: the
+    # conftest version reuses the cron_log env, which doesn't carry the
+    # routine workspace path. We splice in the active run id wherever the
+    # scenario writes "ACTIVE" so the BDD text stays readable.
+    import shlex
+
+    args = shlex.split(argstr)
+    if routine_state["run_ids"]:
+        active = routine_state["run_ids"][-1]
+        args = [a.replace("ACTIVE", active) for a in args]
+    return _canivete(args, routine_workspace)
+
+
+@then("no run is active")
+def _no_active_run(routine_workspace: Path) -> None:
+    r = _canivete(["routine", "list", "--active"], routine_workspace)
+    assert r.returncode == 0, r.stderr or r.stdout
+    assert "no active runs" in r.stdout, r.stdout
+
+
+@when(parsers.parse('the file "{filename}" exists in the workspace'))
+def _create_file_in_when(routine_workspace: Path, filename: str) -> None:
+    (routine_workspace / filename).write_text("x")

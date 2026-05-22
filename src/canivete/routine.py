@@ -47,6 +47,9 @@ Append-only JSONL at the resolved log path (see
 
 from __future__ import annotations
 
+import contextlib
+import datetime as dt
+import fcntl
 import json
 import os
 import re
@@ -99,6 +102,17 @@ _FRONTMATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 _STEP_HEADING_RE = re.compile(r"^##\s+Step\s+(\d+)\s*:\s*(.*?)\s*$", re.MULTILINE)
 _DIRECTIVE_RE = re.compile(r"^```routine\s*\n(.*?)\n```\s*$", re.DOTALL | re.MULTILINE)
 
+# Routine names map straight to a filename in _routines_dir(); restrict to a
+# safe charset to refuse `..`, slashes, and other path-traversal foot-guns.
+# Run ids are minted by `init` as `r_` + 8 lowercase hex chars.
+_NAME_RE = re.compile(r"\A[A-Za-z0-9_-]+\Z")
+_RUN_ID_RE = re.compile(r"\Ar_[a-z0-9]+\Z")
+
+# JSONL event schema version. Bump when the event shape changes in a way
+# that older replay code can't handle; `_replay` ignores events whose v
+# is higher than what it understands.
+_EVENT_V = 1
+
 
 class RoutineSpec:
     """Parsed routine definition. Steps are 1-indexed."""
@@ -129,6 +143,9 @@ def _parse_spec(path: Path) -> RoutineSpec:
         raise typer.BadParameter(f"{path}: invalid YAML frontmatter: {e}") from e
     if not isinstance(meta, dict):
         raise typer.BadParameter(f"{path}: frontmatter must be a mapping")
+    checks = meta.get("checks") or []
+    if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
+        raise typer.BadParameter(f"{path}: 'checks' must be a list of mappings")
     name = meta.get("name") or path.stem
 
     body = text[m.end() :]
@@ -165,6 +182,11 @@ def _parse_spec(path: Path) -> RoutineSpec:
 
 
 def _find_spec(name: str) -> RoutineSpec:
+    if not _NAME_RE.match(name):
+        err_console.print(
+            f"[red]Invalid routine name:[/] {name!r} (allowed: letters, digits, '_', '-')"
+        )
+        raise typer.Exit(1)
     path = _routines_dir() / f"{name}.md"
     if not path.exists():
         err_console.print(f"[red]No such routine:[/] {name} (looked in {path.parent})")
@@ -179,16 +201,33 @@ def _log_path() -> Path:
     return _default_routine_log()
 
 
+def _now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
 def _append(event: dict) -> None:
+    """Append an event with `v`/`ts` stamped in. Held under fcntl.flock so
+    concurrent runs from sibling processes don't interleave even if a
+    payload exceeds PIPE_BUF and O_APPEND atomicity stops applying."""
     p = _log_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"v": _EVENT_V, "ts": _now_iso(), **event}
+    line = json.dumps(payload, ensure_ascii=False) + "\n"
     with p.open("a") as f:
-        f.write(json.dumps(event, ensure_ascii=False) + "\n")
+        with contextlib.suppress(OSError):
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            f.write(line)
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
-def _replay() -> dict[str, dict]:
+def _replay() -> dict[str, dict]:  # noqa: C901  small state-machine, splitting hurts clarity
     """Replay the JSONL log → {run_id: state}. State per run:
-    ``{routine, run_id, parent_run_id, step, closed, closed_reason}``."""
+    ``{routine, run_id, parent_run_id, step, closed, closed_reason,
+    started_ts}``. Events whose schema version is newer than what this
+    code understands are skipped; corrupt lines are dropped."""
     runs: dict[str, dict] = {}
     p = _log_path()
     if not p.exists():
@@ -197,6 +236,8 @@ def _replay() -> dict[str, dict]:
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if ev.get("v", 1) > _EVENT_V:
             continue
         rid = ev.get("run_id")
         action = ev.get("action")
@@ -210,7 +251,11 @@ def _replay() -> dict[str, dict]:
                 "step": 1,
                 "closed": False,
                 "closed_reason": None,
+                "started_ts": ev.get("ts"),
             }
+        elif rid not in runs:
+            err_console.print(f"[dim]warning: skipping {action!r} for unknown run {rid}[/]")
+            continue
         elif rid in runs and not runs[rid]["closed"]:
             if action in ("step", "goto"):
                 runs[rid]["step"] = ev["step"]
@@ -266,6 +311,14 @@ def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
         d = step["directive"]
         call = d["call"]
         while_cond = d.get("while")
+        # If a while: is declared, evaluate it up-front so we don't ask the
+        # agent to spawn a sub-run that would immediately satisfy
+        # while-false on its first end. This lets the agent advance past
+        # the loop step naturally when the condition is already met.
+        should_skip = False
+        if while_cond:
+            rc, _, _ = _eval_shell(while_cond)
+            should_skip = rc != 0
         console.print(
             f"[bold yellow]Loop step:[/] this step calls sub-routine "
             f"[cyan]{call}[/]"
@@ -275,7 +328,13 @@ def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
             console.print()
             console.print(step["body"])
         console.print()
-        console.print(f"[dim]Next:[/] [green]canivete routine init {call} --parent {run_id}[/]")
+        if should_skip:
+            console.print(
+                f"[dim]while: already false — skip the sub-routine and run:[/] "
+                f"[green]canivete routine next --run {run_id}[/]"
+            )
+        else:
+            console.print(f"[dim]Next:[/] [green]canivete routine init {call} --parent {run_id}[/]")
     else:
         if step["body"]:
             console.print(step["body"])
@@ -405,11 +464,27 @@ def cmd_init(
     spec = _find_spec(name)
     runs = _replay()
     if parent:
+        if not _RUN_ID_RE.match(parent):
+            err_console.print(f"[red]Invalid --parent run id:[/] {parent!r} (expected r_<hex>).")
+            raise typer.Exit(1)
         if parent not in runs:
             err_console.print(f"[red]Unknown --parent run id:[/] {parent}")
             raise typer.Exit(1)
         if runs[parent]["closed"]:
             err_console.print(f"[red]Parent run {parent} is closed.[/]")
+            raise typer.Exit(1)
+        # The parent must be sitting on a loop step whose `call:` names
+        # this child routine. Otherwise `init --parent <X>` is a misuse
+        # and the auto-advance/loop-eval logic in `end` would do nothing
+        # sensible when the child closes.
+        parent_spec = _find_spec(runs[parent]["routine"])
+        parent_step = parent_spec.step(runs[parent]["step"])
+        directive = parent_step["directive"] or {}
+        if directive.get("call") != spec.name:
+            err_console.print(
+                f"[red]Parent {parent} ({runs[parent]['routine']}) "
+                f"step {runs[parent]['step']} does not call {spec.name!r}.[/]"
+            )
             raise typer.Exit(1)
     rid = "r_" + uuid.uuid4().hex[:8]
     _append(
@@ -428,10 +503,38 @@ def cmd_init(
 @app.command("next", help="Advance the active run to its next step.")
 def cmd_next(
     run: str | None = typer.Option(None, "--run", help="Run id (omit if only one active)."),
+    skip_loop: bool = typer.Option(
+        False,
+        "--skip-loop",
+        help="Allow advancing past a loop step whose while: is still satisfied.",
+    ),
 ) -> None:
     runs = _replay()
     state = _pick_run(run, runs)
     spec = _find_spec(state["routine"])
+    cur = spec.step(state["step"])
+    # Guard: if the current step is a loop directive whose while: is
+    # still true, refuse to advance. Otherwise the agent silently
+    # bypasses the headline composition feature.
+    if cur["directive"] and not skip_loop:
+        while_cond = cur["directive"].get("while")
+        if while_cond:
+            rc, _, _ = _eval_shell(while_cond)
+            if rc == 0:
+                err_console.print(
+                    f"[red]Step {cur['index']} is a loop calling "
+                    f"{cur['directive']['call']!r} and its while: is still true.[/] "
+                    f"Run [green]canivete routine init {cur['directive']['call']} "
+                    f"--parent {state['run_id']}[/] or pass --skip-loop."
+                )
+                raise typer.Exit(1)
+        else:
+            err_console.print(
+                f"[red]Step {cur['index']} is a one-shot sub-routine call. "
+                f"Run[/] [green]canivete routine init {cur['directive']['call']} "
+                f"--parent {state['run_id']}[/] [red]first, or pass --skip-loop.[/]"
+            )
+            raise typer.Exit(1)
     if state["step"] >= len(spec.steps):
         err_console.print(
             f"[red]Already on final step ({state['step']}/{len(spec.steps)}).[/] "
@@ -441,6 +544,16 @@ def cmd_next(
     new_step = state["step"] + 1
     _append({"action": "step", "run_id": state["run_id"], "step": new_step})
     _render_step(spec, spec.step(new_step), state["run_id"])
+
+
+@app.command("current", help="Re-print the active run's current step body without advancing.")
+def cmd_current(
+    run: str | None = typer.Option(None, "--run"),
+) -> None:
+    runs = _replay()
+    state = _pick_run(run, runs)
+    spec = _find_spec(state["routine"])
+    _render_step(spec, spec.step(state["step"]), state["run_id"])
 
 
 @app.command("goto", help="Jump the active run to a specific step (e.g. for loops).")

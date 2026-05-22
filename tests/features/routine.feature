@@ -55,3 +55,69 @@ Feature: Workspace-defined routines as state machines
     When I goto step 3 in the active run
     Then the command exits with code 0
     And the output contains "step 3/3"
+
+  Scenario: Init refuses path-traversal in the routine name
+    When I run canivete with arguments "routine init ../etc/passwd"
+    Then the command exits with code 1
+    And the output contains "Invalid routine name"
+
+  Scenario: Show pretty-prints a routine spec without starting a run
+    When I run canivete with arguments "routine show demo"
+    Then the command exits with code 0
+    And the output contains "Look"
+    And the output contains "End checks"
+    And no run is active
+
+  Scenario: Abort closes the active run unconditionally
+    Given a run of "demo" has been started
+    When I abort the active run
+    Then the command exits with code 0
+    And no run is active
+
+  Scenario: Init --parent rejects an invalid run id format
+    When I run canivete with arguments "routine init demo --parent garbage"
+    Then the command exits with code 1
+    And the output contains "Invalid --parent"
+
+  Scenario: Init --parent rejects a parent whose current step does not call this routine
+    Given a run of "demo" has been started
+    When I run canivete with arguments "routine init demo --parent ACTIVE"
+    Then the command exits with code 1
+    And the output contains "does not call"
+
+  Scenario: Sub-routine loop — parent auto-advances when while becomes false
+    Given a parent routine "outer" loops sub-routine "inner" while ".loop-marker" is missing
+    And a child routine "inner" exists with one trivial step
+    And a run of "outer" has been started
+    When I advance the active run
+    Then the output contains "Loop step"
+    When I init sub-routine "inner" under the parent
+    And I end the sub-routine
+    Then the output contains "Loop again"
+    When I init sub-routine "inner" under the parent
+    And the file ".loop-marker" exists in the workspace
+    And I end the sub-routine
+    Then the output contains "Auto-advanced parent"
+
+  Scenario: Next refuses to advance past a loop step whose while is still true
+    Given a parent routine "outer" loops sub-routine "inner" while ".loop-marker" is missing
+    And a child routine "inner" exists with one trivial step
+    And a run of "outer" has been started
+    When I advance the active run
+    And I advance the active run
+    Then the command exits with code 1
+    And the output contains "while: is still true"
+
+  Scenario: Current re-prints the active step body without advancing
+    Given a run of "demo" has been started
+    When I advance the active run
+    And I run canivete with arguments "routine current"
+    Then the command exits with code 0
+    And the output contains "step 2/3"
+    And the output contains "Touch"
+
+  Scenario: Spec parser rejects missing frontmatter
+    Given a malformed routine "broken" with no frontmatter exists
+    When I run canivete with arguments "routine show broken"
+    Then the command exits with a non-zero code
+    And the output contains "missing YAML frontmatter"
