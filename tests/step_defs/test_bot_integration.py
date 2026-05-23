@@ -21,6 +21,9 @@ def context() -> dict:
 @pytest.fixture(autouse=True)
 def _set_env(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test_token")
+    from canivete.bot import config
+
+    monkeypatch.setattr(config, "BOT_MODE", "burst")
 
 
 @pytest.fixture(autouse=True)
@@ -53,9 +56,13 @@ def mock_claude_subprocess_text(context):
     mock_proc.stderr.readline.side_effect = [""]
 
     events = [
-        json.dumps({"type": "text", "text": "Hello "}),
-        json.dumps({"type": "text", "text": "world!"}),
-        json.dumps({"type": "done"}),
+        json.dumps(
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "Hello "}]}}
+        ),
+        json.dumps(
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "world!"}]}}
+        ),
+        json.dumps({"type": "result", "session_id": "abc-123"}),
     ]
 
     def mock_stdout_readline():

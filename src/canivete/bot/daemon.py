@@ -399,7 +399,15 @@ class ChatWorker:
                     await asyncio.to_thread(send_message, self.chat_id, full_text)
 
             if not full_text and not self.fatal_error_matched and config.BOT_MODE != "events":
-                await asyncio.to_thread(send_message, self.chat_id, "❌ Backend silent exit.")
+                if config.BOT_MODE == "streaming" and msg_id:
+                    await asyncio.to_thread(
+                        edit_message,
+                        self.chat_id,
+                        msg_id,
+                        "❌ Backend exited without producing any output.",
+                    )
+                else:
+                    await asyncio.to_thread(send_message, self.chat_id, "❌ Backend silent exit.")
 
             if origin_message_id:
                 emoji = "⚠️" if self.fatal_error_matched else "✅"

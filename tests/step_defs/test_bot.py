@@ -15,6 +15,14 @@ runner = CliRunner()
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def set_bot_mode(monkeypatch):
+    from canivete.bot import config
+
+    monkeypatch.setattr(config, "BOT_MODE", "streaming")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "dummy_token")
+
+
 @pytest.fixture
 def test_context():
     return {}
@@ -40,7 +48,7 @@ def check_output_contains_backend(test_context):
 def run_unknown_backend(test_context):
     worker = ChatWorker(chat_id=123, backend_name="unknown-backend")
     with patch("canivete.bot.daemon.err_console.print") as mock_print:
-        worker.spawn_backend("test")
+        asyncio.run(worker.spawn_backend("test"))
         test_context["mock_print"] = mock_print
 
 
@@ -59,12 +67,13 @@ def daemon_spawns_gemini(test_context):
     worker = ChatWorker(chat_id=123, backend_name="gemini-cli")
     with (
         patch("subprocess.Popen") as mock_popen,
-        patch("canivete.bot.daemon.Thread"),
         patch("canivete.bot.daemon.asyncio.create_task"),
     ):
         mock_proc = MagicMock()
+        mock_proc.stdout.readline.return_value = ""
+        mock_proc.stderr.readline.return_value = ""
         mock_popen.return_value = mock_proc
-        worker.spawn_backend(test_context["prompt"])
+        asyncio.run(worker.spawn_backend(test_context["prompt"]))
         mock_popen.assert_called_once()
         args = mock_popen.call_args[0][0]
         assert "gemini" in args
@@ -206,12 +215,12 @@ def backend_hangs(test_context):
 def daemon_timeout_kills(test_context):
     worker = ChatWorker(chat_id=123, backend_name="gemini-cli")
     worker.is_running = True
-    worker.timeout = 0  # trigger immediately
     worker.start_time = 0
+    worker.last_activity = 0
     worker.backend = MagicMock()
 
     # Run synchronously
-    worker._watch_timeout()
+    asyncio.run(worker._health_check_loop())
 
     worker.backend.kill.assert_called_once()
     test_context["worker"] = worker
@@ -296,12 +305,13 @@ def spawns_claude_new_chat(test_context):
     worker = ChatWorker(chat_id=123, backend_name="claude-code")
     with (
         patch("subprocess.Popen") as mock_popen,
-        patch("canivete.bot.daemon.Thread"),
         patch("canivete.bot.daemon.asyncio.create_task"),
     ):
         mock_proc = MagicMock()
+        mock_proc.stdout.readline.return_value = ""
+        mock_proc.stderr.readline.return_value = ""
         mock_popen.return_value = mock_proc
-        worker.spawn_backend("Hello")
+        asyncio.run(worker.spawn_backend("Hello"))
         test_context["claude_popen_args"] = mock_popen.call_args[0][0]
 
 
@@ -332,12 +342,13 @@ def daemon_spawns_claude_same_chat(test_context):
 
     with (
         patch("subprocess.Popen") as mock_popen,
-        patch("canivete.bot.daemon.Thread"),
         patch("canivete.bot.daemon.asyncio.create_task"),
     ):
         mock_proc = MagicMock()
+        mock_proc.stdout.readline.return_value = ""
+        mock_proc.stderr.readline.return_value = ""
         mock_popen.return_value = mock_proc
-        worker.spawn_backend("Hello again")
+        asyncio.run(worker.spawn_backend("Hello again"))
         test_context["claude_popen_args_resume"] = mock_popen.call_args[0][0]
 
 
@@ -622,11 +633,14 @@ def smoke_test_both(test_context):
     for b in ["gemini-cli", "claude-code"]:
         worker = ChatWorker(chat_id=123, backend_name=b)
         with (
-            patch("subprocess.Popen"),
-            patch("canivete.bot.daemon.Thread"),
+            patch("subprocess.Popen") as mock_popen,
             patch("canivete.bot.daemon.asyncio.create_task"),
         ):
-            worker.spawn_backend("Hi")
+            mock_proc = MagicMock()
+            mock_proc.stdout.readline.return_value = ""
+            mock_proc.stderr.readline.return_value = ""
+            mock_popen.return_value = mock_proc
+            asyncio.run(worker.spawn_backend("Hi"))
 
 
 from canivete.bot.daemon import build_system_prompt
@@ -807,7 +821,7 @@ def test_gemini_parser_aggregates_assistant_deltas():
 
 
 def test_gemini_parser_handles_tool_use_and_result():
-    from canivete.bot.backends.base import ToolCallEvent, ToolResultEvent
+    from canivete.bot.backends.base import DoneEvent, ToolCallEvent, ToolResultEvent
 
     lines = [
         '{"type":"message","role":"assistant","content":"vou listar","delta":true}\n',
@@ -815,8 +829,8 @@ def test_gemini_parser_handles_tool_use_and_result():
         '{"type":"tool_result","tool_id":"g_1","status":"success","output":"a.md"}\n',
     ]
     events = _drain_stream(_make_backend_with_lines(lines))
-    # text flush before tool_use, then tool_call, then tool_result
-    assert len(events) == 3
+    # text flush before tool_use, then tool_call, then tool_result, then DoneEvent
+    assert len(events) == 4
     assert isinstance(events[0], TextEvent)
     assert events[0].text == "vou listar"
     assert isinstance(events[1], ToolCallEvent)
@@ -826,18 +840,21 @@ def test_gemini_parser_handles_tool_use_and_result():
     assert isinstance(events[2], ToolResultEvent)
     assert events[2].ok is True
     assert events[2].output == "a.md"
+    assert isinstance(events[3], DoneEvent)
 
 
 def test_gemini_parser_flushes_text_on_eof():
     """No explicit done event — pending assistant text must still be yielded."""
+    from canivete.bot.backends.base import DoneEvent
 
     lines = [
         '{"type":"message","role":"assistant","content":"resposta","delta":true}\n',
         '{"type":"message","role":"assistant","content":" final","delta":true}\n',
     ]
     events = _drain_stream(_make_backend_with_lines(lines))
-    assert len(events) == 1
+    assert len(events) == 2
     assert events[0].text == "resposta final"
+    assert isinstance(events[1], DoneEvent)
 
 
 def test_gemini_parser_captures_session_id_from_init():
