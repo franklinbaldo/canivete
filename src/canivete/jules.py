@@ -221,7 +221,7 @@ def new_session(
         )
 
     sid = session.get("name", "").split("/")[-1]
-    url = f"https://jules.app/session/{sid}"
+    url = f"https://jules.google.com/session/{sid}"
 
     console.print(f"[green]Session created:[/green] {sid}")
     console.print(f"  URL:   [blue underline]{url}[/]")
