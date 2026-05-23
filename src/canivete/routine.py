@@ -389,17 +389,23 @@ def _eval_shell(cmd: str) -> tuple[int, str, str]:
         # Handle 'test -f <file>'
         m_f = re.match(r"^test -f\s+(.+)$", cmd.strip())
         if m_f:
-            filename = m_f.group(1).strip('"\'')
+            filename = m_f.group(1).strip("\"'")
             cmd = f'if exist "{filename}" (exit 0) else (exit 1)'
-        
+
         # Handle 'test ! -f <file>'
         m_nf = re.match(r"^test !\s+-f\s+(.+)$", cmd.strip())
         if m_nf:
-            filename = m_nf.group(1).strip('"\'')
+            filename = m_nf.group(1).strip("\"'")
             cmd = f'if not exist "{filename}" (exit 0) else (exit 1)'
 
     proc = subprocess.run(  # noqa: S602  user-authored routine checks; shell=True is the point
-        cmd, shell=True, cwd=workspace, capture_output=True, text=True, check=False, errors="replace"
+        cmd,
+        shell=True,
+        cwd=workspace,
+        capture_output=True,
+        text=True,
+        check=False,
+        errors="replace",
     )
     return proc.returncode, proc.stdout, proc.stderr
 
