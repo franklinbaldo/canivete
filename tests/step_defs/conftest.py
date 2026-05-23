@@ -141,6 +141,7 @@ def _invoke(args: list[str], in_process=False, mock_profile=None) -> subprocess.
         timeout=20,
         check=False,
         env=os.environ.copy(),
+        errors="replace",
     )
 
 
