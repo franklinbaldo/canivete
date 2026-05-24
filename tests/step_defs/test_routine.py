@@ -45,6 +45,7 @@ def _canivete(args: list[str], ws: Path) -> subprocess.CompletedProcess:
         timeout=20,
         check=False,
         env=env,
+        errors="replace",
     )
 
 

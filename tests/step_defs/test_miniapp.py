@@ -104,13 +104,13 @@ def api_mocks(monkeypatch):
 def run_miniapp_args(args: str, request, api_mocks) -> subprocess.CompletedProcess:
     if "<html_file>" in args:
         temp_html_file = request.getfixturevalue("temp_html_file")
-        args = args.replace("<html_file>", str(temp_html_file))
+        args = args.replace("<html_file>", temp_html_file.as_posix())
     if "<large_html_file>" in args:
         temp_large_html_file = request.getfixturevalue("temp_large_html_file")
-        args = args.replace("<large_html_file>", str(temp_large_html_file))
+        args = args.replace("<large_html_file>", temp_large_html_file.as_posix())
     if "<utf8_html_file>" in args:
         temp_utf8_html_file = request.getfixturevalue("temp_utf8_html_file")
-        args = args.replace("<utf8_html_file>", str(temp_utf8_html_file))
+        args = args.replace("<utf8_html_file>", temp_utf8_html_file.as_posix())
 
     os.environ["TELEGRAM_BOT_TOKEN"] = "mocked_token:123456"
     os.environ["CRON_CHAT_ID"] = "99999999"
