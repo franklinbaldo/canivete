@@ -134,14 +134,17 @@ def _invoke(args: list[str], in_process=False, mock_profile=None) -> subprocess.
             # Mock subprocess.CompletedProcess
             return subprocess.CompletedProcess(args, res.exit_code, res.stdout, "")
 
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     return subprocess.run(
         [sys.executable, "-m", "canivete", *args],
         capture_output=True,
         text=True,
         timeout=20,
         check=False,
-        env=os.environ.copy(),
-        errors="replace",
+        env=env,
+        encoding="utf-8",
     )
 
 

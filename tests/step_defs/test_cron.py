@@ -17,6 +17,8 @@ scenarios("../features/cron.feature")
 def _canivete(args: list[str], env_log: Path) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["CRON_LOG"] = str(env_log)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     return subprocess.run(
         [sys.executable, "-m", "canivete", *args],
         capture_output=True,
@@ -24,7 +26,7 @@ def _canivete(args: list[str], env_log: Path) -> subprocess.CompletedProcess:
         timeout=20,
         check=False,
         env=env,
-        errors="replace",
+        encoding="utf-8",
     )
 
 
