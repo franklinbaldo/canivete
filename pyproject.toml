@@ -26,6 +26,7 @@ dependencies = [
     "typer>=0.12",
     "rich>=13",
     "pyyaml>=6",
+    "typing-extensions>=4.0.0",
 ]
 
 [project.optional-dependencies]
@@ -134,6 +135,7 @@ ignore = [
     "PLC0415",              # local imports — break circular deps in command handlers
     "B904",                 # raise X — wrapping context not always added in adapter layer
 ]
+
 
 # ── pytest ───────────────────────────────────────────────────────────
 

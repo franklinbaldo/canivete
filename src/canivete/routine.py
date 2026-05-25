@@ -55,6 +55,7 @@ import re
 import subprocess
 import uuid
 from pathlib import Path
+from typing import Any
 
 import typer
 import yaml
@@ -144,7 +145,7 @@ class RoutineSpec:
         return self.steps[index - 1]
 
 
-def _parse_spec(path: Path) -> RoutineSpec:  # noqa: C901  validation is linear, splits hurt clarity
+def _parse_spec(path: Path) -> RoutineSpec:  # noqa: C901, PLR0912, PLR0915  validation is linear, splits hurt clarity
     text = path.read_text()
     m = _FRONTMATTER_RE.match(text)
     if not m:
@@ -186,18 +187,38 @@ def _parse_spec(path: Path) -> RoutineSpec:  # noqa: C901  validation is linear,
                 directive = yaml.safe_load(dm.group(1)) or {}
             except yaml.YAMLError as e:
                 raise typer.BadParameter(f"{path} step {expected}: invalid directive: {e}") from e
-            if not isinstance(directive, dict) or "call" not in directive:
+            if not isinstance(directive, dict):
+                raise typer.BadParameter(f"{path} step {expected}: directive must be a mapping")
+            if "call" not in directive and "run" not in directive:
                 raise typer.BadParameter(
-                    f"{path} step {expected}: routine directive must have 'call:'"
+                    f"{path} step {expected}: routine directive must have either 'call:' or 'run:'"
                 )
-            if not isinstance(directive["call"], str):
+            if "call" in directive and not isinstance(directive["call"], str):
                 raise typer.BadParameter(
                     f"{path} step {expected}: directive 'call' must be a string"
+                )
+            if "run" in directive and not isinstance(directive["run"], str):
+                raise typer.BadParameter(
+                    f"{path} step {expected}: directive 'run' must be a string"
                 )
             if "while" in directive and not isinstance(directive["while"], str):
                 raise typer.BadParameter(
                     f"{path} step {expected}: directive 'while' must be a string"
                 )
+            if "inputs" in directive:
+                if not isinstance(directive["inputs"], list):
+                    raise typer.BadParameter(
+                        f"{path} step {expected}: directive 'inputs' must be a list"
+                    )
+                for inp_idx, inp in enumerate(directive["inputs"]):
+                    if not isinstance(inp, dict):
+                        raise typer.BadParameter(
+                            f"{path} step {expected}: directive 'inputs' item {inp_idx} must be a mapping"
+                        )
+                    if "name" not in inp:
+                        raise typer.BadParameter(
+                            f"{path} step {expected}: directive 'inputs' item {inp_idx} missing 'name'"
+                        )
             chunk = (chunk[: dm.start()] + chunk[dm.end() :]).strip("\n")
         steps.append(
             {
@@ -335,7 +356,7 @@ def _pick_run(run: str | None, runs: dict[str, dict]) -> dict:
 # ─── Rendering ───────────────────────────────────────────────────────
 
 
-def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
+def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:  # noqa: C901, PLR0912, PLR0915
     """Print a step's body to stdout for the agent to read."""
     console.print(
         f"[bold cyan]{spec.name}[/]  ([yellow]{run_id}[/])  "
@@ -344,32 +365,68 @@ def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
     console.print()
     if step["directive"]:
         d = step["directive"]
-        call = d["call"]
-        while_cond = d.get("while")
-        # If a while: is declared, evaluate it up-front so we don't ask the
-        # agent to spawn a sub-run that would immediately satisfy
-        # while-false on its first end. This lets the agent advance past
-        # the loop step naturally when the condition is already met.
-        should_skip = False
-        if while_cond:
-            rc, _, _ = _eval_shell(while_cond)
-            should_skip = rc != 0
-        console.print(
-            f"[bold yellow]Loop step:[/] this step calls sub-routine "
-            f"[cyan]{call}[/]"
-            + (f" while [magenta]{while_cond}[/] (shell exit 0)" if while_cond else " once")
-        )
-        if step["body"]:
-            console.print()
-            console.print(step["body"])
-        console.print()
-        if should_skip:
+        if "call" in d:
+            call = d["call"]
+            # If a loop condition is declared, evaluate it up-front so we don't ask the
+            # agent to spawn a sub-run that would immediately satisfy
+            # while-false on its first end. This lets the agent advance past
+            # the loop step naturally when the condition is already met.
+            should_skip = False
+            has_cond = any(k in d for k in ("while", "while_exists", "while_not_exists", "while_json"))
+            if has_cond:
+                should_skip = not _eval_directive_condition(d)
+
+            cond_desc = " once"
+            if "while" in d:
+                cond_desc = f" while [magenta]{d['while']}[/] (shell exit 0)"
+            elif "while_exists" in d:
+                cond_desc = f" while file [magenta]{d['while_exists']}[/] exists"
+            elif "while_not_exists" in d:
+                cond_desc = f" while file [magenta]{d['while_not_exists']}[/] does not exist"
+            elif "while_json" in d:
+                cond_desc = f" while JSON condition [magenta]{d['while_json']}[/] is met"
+
             console.print(
-                f"[dim]while: already false — skip the sub-routine and run:[/] "
-                f"[green]canivete routine next --run {run_id}[/]"
+                f"[bold yellow]Loop step:[/] this step calls sub-routine "
+                f"[cyan]{call}[/]" + cond_desc
             )
-        else:
-            console.print(f"[dim]Next:[/] [green]canivete routine init {call} --parent {run_id}[/]")
+            if step["body"]:
+                console.print()
+                console.print(step["body"])
+            console.print()
+            if should_skip:
+                console.print(
+                    f"[dim]Loop condition already false — skip the sub-routine and run:[/] "
+                    f"[green]canivete routine next --run {run_id}[/]"
+                )
+            else:
+                console.print(f"[dim]Next:[/] [green]canivete routine init {call} --parent {run_id}[/]")
+        elif "run" in d:
+            run_cmd = d["run"]
+            console.print(
+                f"[bold yellow]Active step command:[/] [magenta]{run_cmd}[/]"
+            )
+            if "inputs" in d:
+                console.print("[dim]Required inputs:[/]")
+                for inp in d["inputs"]:
+                    desc = inp.get("description") or inp["name"]
+                    type_str = inp.get("type", "string")
+                    limits = []
+                    if "min" in inp:
+                        limits.append(f"min={inp['min']}")
+                    if "max" in inp:
+                        limits.append(f"max={inp['max']}")
+                    if "min_words" in inp:
+                        limits.append(f"min_words={inp['min_words']}")
+                    lim_str = f" ({', '.join(limits)})" if limits else ""
+                    console.print(f"  • [cyan]{inp['name']}[/] ({type_str}){lim_str} — {desc}")
+            if step["body"]:
+                console.print()
+                console.print(step["body"])
+            console.print()
+            console.print(
+                f"[dim]To execute and advance, run:[/] [green]canivete routine next --run {run_id}[/]"
+            )
     else:
         if step["body"]:
             console.print(step["body"])
@@ -381,6 +438,146 @@ def _render_step(spec: RoutineSpec, step: dict, run_id: str) -> None:
         else:
             console.print()
             console.print(f"[dim]Next:[/] [green]canivete routine next --run {run_id}[/]")
+
+
+def _eval_json_condition(cond: dict) -> bool:  # noqa: C901, PLR0911, PLR0912
+    filepath = cond.get("file")
+    if not filepath:
+        return False
+    workspace = Path(os.environ.get("WORKSPACE") or str(Path.cwd()))
+    full_path = workspace / filepath
+    if not full_path.exists():
+        return False
+    try:
+        data = json.loads(full_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+
+    for k, v in cond.items():
+        if k == "file":
+            continue
+        if k not in data:
+            return False
+        val = data[k]
+        v_str = str(v).strip()
+
+        m = re.match(r"^([<>=!]+)\s*(.+)$", v_str)
+        if m:
+            op = m.group(1)
+            target_key = m.group(2).strip("'\"")
+            if target_key in data:
+                target_val = data[target_key]
+            else:
+                try:
+                    target_val = float(target_key) if "." in target_key else int(target_key)
+                except ValueError:
+                    target_val = target_key
+
+            try:
+                if op == "<" and val >= target_val:
+                    return False
+                if op == "<=" and val > target_val:
+                    return False
+                if op == ">" and val <= target_val:
+                    return False
+                if op == ">=" and val < target_val:
+                    return False
+                if op == "==" and val != target_val:
+                    return False
+                if op == "!=" and val == target_val:
+                    return False
+            except TypeError:
+                return False
+        else:
+            if isinstance(val, bool):
+                v_coerced = str(v).lower() in ("true", "1", "yes")
+            elif isinstance(val, (int, float)):
+                try:
+                    v_coerced = type(val)(v)
+                except ValueError:
+                    v_coerced = v
+            else:
+                v_coerced = v
+            if val != v_coerced:
+                return False
+    return True
+
+
+def _eval_directive_condition(directive: dict) -> bool:
+    """Evaluate loop conditions in a directive block. Returns True if loop should continue."""
+    if "while_exists" in directive:
+        filepath = directive["while_exists"]
+        workspace = Path(os.environ.get("WORKSPACE") or str(Path.cwd()))
+        return (workspace / filepath).exists()
+
+    if "while_not_exists" in directive:
+        filepath = directive["while_not_exists"]
+        workspace = Path(os.environ.get("WORKSPACE") or str(Path.cwd()))
+        return not (workspace / filepath).exists()
+
+    if "while_json" in directive:
+        cond = directive["while_json"]
+        if isinstance(cond, dict):
+            return _eval_json_condition(cond)
+
+    if "while" in directive:
+        rc, _, _ = _eval_shell(directive["while"])
+        return rc == 0
+
+    return False
+
+
+def _prompt_single_input(inp: dict) -> Any:  # noqa: C901
+    desc = inp.get("description") or inp["name"]
+    type_str = inp.get("type", "string")
+    prompt_text = f"Digite o valor para [bold cyan]{desc}[/]"
+
+    while True:
+        val_raw = typer.prompt(prompt_text)
+        if type_str == "float":
+            try:
+                val = float(val_raw)
+            except ValueError:
+                err_console.print(f"[red]Erro: formato inválido. Esperado {type_str}.[/]")
+                continue
+            if "min" in inp and val < float(inp["min"]):
+                err_console.print(f"[red]Erro: valor mínimo é {inp['min']}[/]")
+                continue
+            if "max" in inp and val > float(inp["max"]):
+                err_console.print(f"[red]Erro: valor máximo é {inp['max']}[/]")
+                continue
+            return val
+        if type_str == "int":
+            try:
+                val = int(val_raw)
+            except ValueError:
+                err_console.print(f"[red]Erro: formato inválido. Esperado {type_str}.[/]")
+                continue
+            if "min" in inp and val < int(inp["min"]):
+                err_console.print(f"[red]Erro: valor mínimo é {inp['min']}[/]")
+                continue
+            if "max" in inp and val > int(inp["max"]):
+                err_console.print(f"[red]Erro: valor máximo é {inp['max']}[/]")
+                continue
+            return val
+
+        val = str(val_raw)
+        if "min_words" in inp:
+            wc = len(val.strip().split())
+            if wc < int(inp["min_words"]):
+                err_console.print(f"[red]Erro: mínimo de {inp['min_words']} palavras (recebido: {wc})[/]")
+                continue
+        return val
+
+
+def _prompt_and_validate_inputs(inputs_def: list[dict]) -> dict[str, Any]:
+    resolved = {}
+    for inp in inputs_def:
+        name = inp.get("name")
+        if not name:
+            continue
+        resolved[name] = _prompt_single_input(inp)
+    return resolved
 
 
 def _eval_shell(cmd: str) -> tuple[int, str, str]:
@@ -417,11 +614,10 @@ def _advance_or_loop_parent(parent: dict) -> None:
     parent_spec = _find_spec(parent["routine"])
     cur = parent_spec.step(parent["step"])
     directive = cur["directive"] or {}
-    while_cond = directive.get("while")
+    has_cond = any(k in directive for k in ("while", "while_exists", "while_not_exists", "while_json"))
     keep_looping = False
-    if while_cond:
-        rc, _, _ = _eval_shell(while_cond)
-        keep_looping = rc == 0
+    if has_cond:
+        keep_looping = _eval_directive_condition(directive)
     if keep_looping:
         # Persist a `loop_iter` event so the JSONL has an explicit
         # record of every loop iteration (not just the child runs). The
@@ -489,6 +685,35 @@ def cmd_list(
     console.print(table)
 
 
+def _show_step(step: dict) -> None:  # noqa: C901
+    tag = ""
+    if step["directive"]:
+        if "call" in step["directive"]:
+            tag = " [yellow](loop)[/]"
+        elif "run" in step["directive"]:
+            tag = " [green](active)[/]"
+    console.print(f"[bold]Step {step['index']}:[/] {step['title']}{tag}")
+    if step["directive"]:
+        d = step["directive"]
+        if "call" in d:
+            console.print(f"  [dim]→ call:[/] {d['call']}")
+        if "run" in d:
+            console.print(f"  [dim]→ run:[/] {d['run']}")
+        for k in ("while", "while_exists", "while_not_exists", "while_json"):
+            if k in d:
+                console.print(f"  [dim]→ {k}:[/] {d[k]}")
+        if "inputs" in d:
+            console.print("  [dim]→ inputs:[/]")
+            for inp in d["inputs"]:
+                desc = inp.get("description") or inp["name"]
+                type_str = inp.get("type", "string")
+                console.print(f"    • {inp['name']} ({type_str}) — {desc}")
+    if step["body"]:
+        for line in step["body"].splitlines():
+            console.print(f"  {line}")
+    console.print()
+
+
 @app.command("show", help="Pretty-print a routine spec without starting it.")
 def cmd_show(name: str = typer.Argument(..., help="Routine name (stem of .md file).")) -> None:
     spec = _find_spec(name)
@@ -497,16 +722,7 @@ def cmd_show(name: str = typer.Argument(..., help="Routine name (stem of .md fil
         console.print(spec.description)
     console.print()
     for step in spec.steps:
-        tag = " [yellow](loop)[/]" if step["directive"] else ""
-        console.print(f"[bold]Step {step['index']}:[/] {step['title']}{tag}")
-        if step["directive"]:
-            console.print(f"  [dim]→ call:[/] {step['directive']['call']}")
-            if step["directive"].get("while"):
-                console.print(f"  [dim]→ while:[/] {step['directive']['while']}")
-        if step["body"]:
-            for line in step["body"].splitlines():
-                console.print(f"  {line}")
-        console.print()
+        _show_step(step)
     if spec.checks:
         console.print("[bold]End checks:[/]")
         for c in spec.checks:
@@ -559,6 +775,36 @@ def cmd_init(
     _render_step(spec, spec.step(1), rid)
 
 
+def _execute_run_directive(state: dict, spec: RoutineSpec, cur: dict) -> None:
+    d = cur["directive"]
+    inputs = _prompt_and_validate_inputs(d.get("inputs", []))
+    cmd_template = d["run"]
+    formatted_cmd = cmd_template
+    for k, v in inputs.items():
+        formatted_cmd = formatted_cmd.replace(f"<{k}>", str(v)).replace(f"{{{k}}}", str(v))
+    console.print(f"[bold yellow]Executing command:[/] {formatted_cmd}")
+    rc, out, err = _eval_shell(formatted_cmd)
+    if out:
+        console.print(out)
+    if err:
+        err_console.print(err)
+    if rc != 0:
+        err_console.print(f"[red]Command failed with exit code {rc}[/]")
+        raise typer.Exit(rc)
+    console.print("[green]✓ Command executed successfully.[/]")
+
+    if state["step"] >= len(spec.steps):
+        console.print()
+        console.print(
+            f"[bold green]✓ Active step command executed successfully on the final step.[/]\n"
+            f"[dim]Final step. When done, run:[/] [green]canivete routine end --run {state['run_id']}[/]"
+        )
+        return
+    new_step = state["step"] + 1
+    _append({"action": "step", "run_id": state["run_id"], "step": new_step})
+    _render_step(spec, spec.step(new_step), state["run_id"])
+
+
 @app.command("next", help="Advance the active run to its next step.")
 def cmd_next(
     run: str | None = typer.Option(None, "--run", help="Run id (omit if only one active)."),
@@ -572,17 +818,22 @@ def cmd_next(
     state = _pick_run(run, runs)
     spec = _find_spec(state["routine"])
     cur = spec.step(state["step"])
-    # Guard: if the current step is a loop directive whose while: is
-    # still true, refuse to advance. Otherwise the agent silently
-    # bypasses the headline composition feature.
-    if cur["directive"] and not skip_loop:
-        while_cond = cur["directive"].get("while")
-        if while_cond:
-            rc, _, _ = _eval_shell(while_cond)
-            if rc == 0:
+
+    if cur["directive"] and "run" in cur["directive"]:
+        _execute_run_directive(state, spec, cur)
+        return
+
+    # Guard: if the current step is a loop directive, refuse to advance.
+    if cur["directive"] and "call" in cur["directive"] and not skip_loop:
+        has_cond = any(k in cur["directive"] for k in ("while", "while_exists", "while_not_exists", "while_json"))
+        if has_cond:
+            keep_looping = _eval_directive_condition(cur["directive"])
+            if keep_looping:
+                cond_name = next(k for k in ("while", "while_exists", "while_not_exists", "while_json") if k in cur["directive"])
+                cond_val = cur["directive"][cond_name]
                 err_console.print(
                     f"[red]Step {cur['index']} is a loop calling "
-                    f"{cur['directive']['call']!r} and its while: is still true.[/] "
+                    f"{cur['directive']['call']!r} and its loop condition ({cond_name}: {cond_val}) is still true.[/]\n"
                     f"Run [green]canivete routine init {cur['directive']['call']} "
                     f"--parent {state['run_id']}[/] or pass --skip-loop."
                 )
@@ -594,6 +845,7 @@ def cmd_next(
                 f"--parent {state['run_id']}[/] [red]first, or pass --skip-loop.[/]"
             )
             raise typer.Exit(1)
+
     if state["step"] >= len(spec.steps):
         err_console.print(
             f"[red]Already on final step ({state['step']}/{len(spec.steps)}).[/] "
