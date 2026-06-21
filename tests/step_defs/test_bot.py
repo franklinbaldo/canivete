@@ -1,5 +1,5 @@
 import asyncio
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from pytest_bdd import given, scenarios, then, when
 from typer.testing import CliRunner
@@ -67,7 +67,10 @@ def daemon_spawns_gemini(test_context):
     worker = ChatWorker(chat_id=123, backend_name="gemini-cli")
     with (
         patch("subprocess.Popen") as mock_popen,
-        patch("canivete.bot.daemon.asyncio.create_task"),
+        patch(
+            "canivete.bot.daemon.asyncio.create_task",
+            side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+        ),
     ):
         mock_proc = MagicMock()
         mock_proc.stdout.readline.return_value = ""
@@ -196,8 +199,11 @@ def daemon_kills_subprocess(test_context):
 def check_error_message(test_context):
     worker = test_context["worker"]
     with (
-        patch("canivete.bot.daemon.asyncio.create_task") as mock_task,
-        patch("canivete.bot.daemon.asyncio.to_thread") as mock_thread,
+        patch(
+            "canivete.bot.daemon.asyncio.create_task",
+            side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+        ) as mock_task,
+        patch("canivete.bot.daemon.asyncio.to_thread", new_callable=AsyncMock) as mock_thread,
         patch("canivete.bot.daemon.send_message") as mock_send,
     ):
         worker._handle_fatal_exit()
@@ -230,8 +236,11 @@ def daemon_timeout_kills(test_context):
 def daemon_posts_timeout(test_context):
     worker = test_context["worker"]
     with (
-        patch("canivete.bot.daemon.asyncio.create_task") as mock_task,
-        patch("canivete.bot.daemon.asyncio.to_thread") as mock_thread,
+        patch(
+            "canivete.bot.daemon.asyncio.create_task",
+            side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+        ) as mock_task,
+        patch("canivete.bot.daemon.asyncio.to_thread", new_callable=AsyncMock) as mock_thread,
         patch("canivete.bot.daemon.send_message") as mock_send,
     ):
         worker._handle_fatal_exit()
@@ -305,7 +314,10 @@ def spawns_claude_new_chat(test_context):
     worker = ChatWorker(chat_id=123, backend_name="claude-code")
     with (
         patch("subprocess.Popen") as mock_popen,
-        patch("canivete.bot.daemon.asyncio.create_task"),
+        patch(
+            "canivete.bot.daemon.asyncio.create_task",
+            side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+        ),
     ):
         mock_proc = MagicMock()
         mock_proc.stdout.readline.return_value = ""
@@ -342,7 +354,10 @@ def daemon_spawns_claude_same_chat(test_context):
 
     with (
         patch("subprocess.Popen") as mock_popen,
-        patch("canivete.bot.daemon.asyncio.create_task"),
+        patch(
+            "canivete.bot.daemon.asyncio.create_task",
+            side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+        ),
     ):
         mock_proc = MagicMock()
         mock_proc.stdout.readline.return_value = ""
@@ -596,8 +611,11 @@ def chat_has_session_id_s1(test_context):
 def user_sends_new(test_context):
     worker = test_context["worker_s1"]
     with (
-        patch("canivete.bot.daemon.asyncio.create_task") as mock_task,
-        patch("canivete.bot.daemon.asyncio.to_thread") as mock_thread,
+        patch(
+            "canivete.bot.daemon.asyncio.create_task",
+            side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+        ) as mock_task,
+        patch("canivete.bot.daemon.asyncio.to_thread", new_callable=AsyncMock) as mock_thread,
         patch("canivete.bot.daemon.send_message") as mock_send,
     ):
         worker.handle_text("/new")
@@ -634,7 +652,10 @@ def smoke_test_both(test_context):
         worker = ChatWorker(chat_id=123, backend_name=b)
         with (
             patch("subprocess.Popen") as mock_popen,
-            patch("canivete.bot.daemon.asyncio.create_task"),
+            patch(
+                "canivete.bot.daemon.asyncio.create_task",
+                side_effect=lambda c, *_, **__: c.close() if hasattr(c, "close") else None,
+            ),
         ):
             mock_proc = MagicMock()
             mock_proc.stdout.readline.return_value = ""
